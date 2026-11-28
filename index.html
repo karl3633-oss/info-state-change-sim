@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>마이크로비트 피지컬 컴퓨팅 원리 탐구 시뮬레이터</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Pretendard / Noto Sans KR & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Noto Sans KR', sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      user-select: none;
+    }
+    .font-mono-code {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    /* 커스텀 슬라이더 스타일 */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 10px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #0284c7;
+      cursor: pointer;
+      border: 3px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+      transition: transform 0.1s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    /* LED 발광 애니메이션 */
+    .led-active {
+      transition: all 0.12s ease;
+    }
+
+    /* 신호 흐름 점선 애니메이션 */
+    @keyframes flowDash {
+      to {
+        stroke-dashoffset: -24;
+      }
+    }
+    .flow-line-active {
+      stroke-dasharray: 8 4;
+      animation: flowDash 0.6s linear infinite;
+    }
+
+    /* 보드 흔들기 애니메이션 */
+    @keyframes shakeBoard {
+      0%, 100% { transform: rotate(0deg) translateX(0); }
+      20% { transform: rotate(-6deg) translateX(-8px); }
+      40% { transform: rotate(6deg) translateX(8px); }
+      60% { transform: rotate(-4deg) translateX(-6px); }
+      80% { transform: rotate(4deg) translateX(6px); }
+    }
+    .animate-shake {
+      animation: shakeBoard 0.45s ease-in-out;
+    }
+
+    /* 칩셋 펄스 하이라이트 */
+    @keyframes pulseGlow {
+      0%, 100% { filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.8)); }
+      50% { filter: drop-shadow(0 0 14px rgba(56, 189, 248, 1)); }
+    }
+    .chip-highlight {
+      animation: pulseGlow 1s infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 상단 헤더 & 모드 선택 바 -->
+  <header class="bg-slate-900 text-white px-4 py-3 shadow-md">
+    <div class="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-amber-400 text-slate-900 flex items-center justify-center font-black text-xl shadow">
+          µ:b
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30">중2 정보 · 컴퓨팅 시스템</span>
+            <h1 class="text-lg md:text-xl font-black tracking-tight">마이크로비트 피지컬 컴퓨팅 원리 탐구 시뮬레이터</h1>
+          </div>
+          <p class="text-xs text-slate-400 hidden sm:block">센서(입력) → 마이크로컨트롤러(처리) → LED·스피커(출력)의 상호 작용 원리를 실험해 보세요.</p>
+        </div>
+      </div>
+
+      <!-- 프리셋 / 탐구 미션 탭 -->
+      <nav class="flex flex-wrap items-center gap-1.5 bg-slate-800 p-1.5 rounded-xl" aria-label="탐구 미션 선택">
+        <button onclick="selectPreset('free')" id="tab-free" class="preset-tab px-3 py-1.5 rounded-lg text-sm font-bold transition bg-sky-500 text-white shadow">
+          자유 탐구
+        </button>
+        <button onclick="selectPreset('noise')" id="tab-noise" class="preset-tab px-3 py-1.5 rounded-lg text-sm font-bold transition text-slate-300 hover:bg-slate-700">
+          미션1: 소음 경보기
+        </button>
+        <button onclick="selectPreset('light')" id="tab-light" class="preset-tab px-3 py-1.5 rounded-lg text-sm font-bold transition text-slate-300 hover:bg-slate-700">
+          미션2: 스마트 가로등
+        </button>
+        <button onclick="selectPreset('dice')" id="tab-dice" class="preset-tab px-3 py-1.5 rounded-lg text-sm font-bold transition text-slate-300 hover:bg-slate-700">
+          미션3: 전자 주사위
+        </button>
+      </nav>
+
+      <!-- 소리 켜기/끄기 토글 -->
+      <div class="flex items-center gap-2">
+        <button id="sound-toggle-btn" onclick="toggleSound()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition shadow">
+          <span id="sound-icon">🔊</span>
+          <span id="sound-label">스피커 소리 켜짐</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 메인 3단 반응형 그리드 레이아웃 (태블릿 가로 1024x768 이상 최적화) -->
+  <main class="flex-1 max-w-[1440px] w-full mx-auto p-3 md:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+
+    <!-- [좌측 패널: 4컬럼] 조작 영역 (센서 입력 & 조건 제어 규칙) -->
+    <section class="lg:col-span-4 bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-col justify-between gap-4">
+      <div>
+        <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
+          <h2 class="text-lg font-black text-slate-800 flex items-center gap-2">
+            <span class="w-7 h-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center text-sm font-black">1</span>
+            입력 장치(센서) 조작
+          </h2>
+          <button onclick="resetInputs()" class="text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 transition">
+            초기화
+          </button>
+        </div>
+
+        <!-- 센서 슬라이더 그룹 -->
+        <div class="space-y-4">
+          <!-- 1. 마이크 소리 센서 -->
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="flex justify-between items-center mb-1.5">
+              <label for="slider-sound" class="text-sm font-bold text-slate-700 flex items-center gap-1.5">
+                🎤 마이크 소리 크기
+                <span class="text-xs font-normal text-slate-500">(0~255)</span>
+              </label>
+              <span id="val-sound" class="font-mono-code text-base font-bold px-2.5 py-0.5 rounded-md bg-sky-100 text-sky-800">40</span>
+            </div>
+            <input id="slider-sound" type="range" min="0" max="255" value="40" class="w-full" oninput="updateSensor('sound', this.value)" />
+            <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+              <span>조용함 (0)</span>
+              <span>대화 (100)</span>
+              <span>큰 소음 (255)</span>
+            </div>
+          </div>
+
+          <!-- 2. 빛 센서 -->
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="flex justify-between items-center mb-1.5">
+              <label for="slider-light" class="text-sm font-bold text-slate-700 flex items-center gap-1.5">
+                ☀️ 빛 밝기 센서
+                <span class="text-xs font-normal text-slate-500">(0~255)</span>
+              </label>
+              <span id="val-light" class="font-mono-code text-base font-bold px-2.5 py-0.5 rounded-md bg-amber-100 text-amber-800">180</span>
+            </div>
+            <input id="slider-light" type="range" min="0" max="255" value="180" class="w-full" oninput="updateSensor('light', this.value)" />
+            <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+              <span>어두움 (0)</span>
+              <span>실내 (128)</span>
+              <span>매우 밝음 (255)</span>
+            </div>
+          </div>
+
+          <!-- 3. 온도 센서 -->
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="flex justify-between items-center mb-1.5">
+              <label for="slider-temp" class="text-sm font-bold text-slate-700 flex items-center gap-1.5">
+                🌡️ 온도 센서
+                <span class="text-xs font-normal text-slate-500">(-5~50℃)</span>
+              </label>
+              <span id="val-temp" class="font-mono-code text-base font-bold px-2.5 py-0.5 rounded-md bg-rose-100 text-rose-800">22℃</span>
+            </div>
+            <input id="slider-temp" type="range" min="-5" max="50" value="22" class="w-full" oninput="updateSensor('temp', this.value)" />
+            <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+              <span>추움 (-5℃)</span>
+              <span>적정 (22℃)</span>
+              <span>더움 (50℃)</span>
+            </div>
+          </div>
+
+          <!-- 4. 물리 버튼 & 가속도 센서(흔들기) -->
+          <div class="grid grid-cols-3 gap-2">
+            <button onmousedown="pressButton('A', true)" onmouseup="pressButton('A', false)" onmouseleave="pressButton('A', false)" ontouchstart="pressButton('A', true)" ontouchend="pressButton('A', false)"
+              class="py-2.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold text-sm shadow transition flex flex-col items-center">
+              <span class="text-xs text-sky-400">버튼 입력</span>
+              <span>A 누르기</span>
+            </button>
+            <button onmousedown="pressButton('B', true)" onmouseup="pressButton('B', false)" onmouseleave="pressButton('B', false)" ontouchstart="pressButton('B', true)" ontouchend="pressButton('B', false)"
+              class="py-2.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold text-sm shadow transition flex flex-col items-center">
+              <span class="text-xs text-sky-400">버튼 입력</span>
+              <span>B 누르기</span>
+            </button>
+            <button onclick="triggerShake()"
+              class="py-2.5 px-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-black text-sm shadow transition flex flex-col items-center">
+              <span class="text-xs text-slate-800">가속도 센서</span>
+              <span>📳 흔들기</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 처리 규칙 (소프트웨어 조건 설정) -->
+      <div class="p-3.5 rounded-xl bg-indigo-50/90 border border-indigo-200">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-sm font-black text-indigo-950 flex items-center gap-1.5">
+            ⚙️ 소프트웨어 처리 규칙 설정
+          </h3>
+          <span id="rule-status-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">조건 거짓(False)</span>
+        </div>
+
+        <div class="space-y-2 text-sm">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-bold text-indigo-900">만일</span>
+            <select id="rule-sensor" onchange="onRuleChange()" class="bg-white border border-indigo-300 rounded-lg px-2 py-1 font-bold text-slate-800">
+              <option value="sound">마이크 소리 크기</option>
+              <option value="light">빛 센서 밝기</option>
+              <option value="temp">온도 센서 값</option>
+              <option value="btnA">버튼 A 눌림</option>
+              <option value="btnB">버튼 B 눌림</option>
+              <option value="shake">가속도(흔들림)</option>
+            </select>
+            <span class="font-bold text-indigo-900">값이</span>
+          </div>
+
+          <div id="numeric-condition-row" class="flex flex-wrap items-center gap-1.5">
+            <input id="rule-threshold" type="number" value="150" min="-5" max="255" onchange="onRuleChange()" oninput="onRuleChange()"
+              class="w-20 bg-white border border-indigo-300 rounded-lg px-2 py-1 font-mono-code font-bold text-center text-slate-800" />
+            <select id="rule-operator" onchange="onRuleChange()" class="bg-white border border-indigo-300 rounded-lg px-2 py-1 font-bold text-slate-800">
+              <option value="gt">보다 크면 (&gt;)</option>
+              <option value="lt">보다 작으면 (&lt;)</option>
+            </select>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 pt-1">
+            <span class="font-bold text-indigo-900">→ 출력:</span>
+            <select id="rule-action" onchange="onRuleChange()" class="flex-1 bg-white border border-indigo-300 rounded-lg px-2 py-1 font-bold text-slate-800">
+              <option value="warn_x">LED 경고(X) + 경고음</option>
+              <option value="lamp_max">LED 전체 최대 밝기(9)</option>
+              <option value="heart">LED 하트(♥) + 멜로디</option>
+              <option value="arrow">LED 위쪽 화살표(↑)</option>
+              <option value="dice">LED 무작위 주사위(1~6)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- [중앙 메인 뷰: 4컬럼] 마이크로비트 V2 시뮬레이션 보드 (앞면/뒷면) -->
+    <section class="lg:col-span-4 bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-col items-center justify-between">
+      <div class="w-full flex items-center justify-between pb-2 border-b border-slate-100">
+        <h2 class="text-lg font-black text-slate-800 flex items-center gap-2">
+          <span class="w-7 h-7 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center text-sm font-black">2</span>
+          마이크로비트 V2 보드
+        </h2>
+
+        <!-- 앞면 / 뒷면 전환 버튼 -->
+        <div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+          <button id="btn-view-front" onclick="setBoardSide('front')" class="px-3 py-1 rounded-lg text-xs font-black bg-slate-900 text-white shadow transition">
+            앞면 보기
+          </button>
+          <button id="btn-view-back" onclick="setBoardSide('back')" class="px-3 py-1 rounded-lg text-xs font-black text-slate-600 hover:text-slate-900 transition">
+            뒷면 보기
+          </button>
+        </div>
+      </div>
+
+      <!-- 보드 시각화 영역 -->
+      <div class="my-auto py-3 flex flex-col items-center justify-center w-full">
+        <div id="microbit-board-wrapper" class="relative w-full max-w-[340px] transition-transform">
+
+          <!-- ================= 앞면 (FRONT VIEW) ================= -->
+          <div id="board-front" class="w-full aspect-[1.22/1] bg-[#18181b] rounded-[24px] p-4 shadow-xl border-4 border-slate-800 relative flex flex-col justify-between overflow-hidden">
+            <!-- 상단 컬러 데코 패턴 -->
+            <div class="absolute top-0 left-0 w-24 h-12 bg-sky-500 rounded-br-3xl opacity-90 pointer-events-none"></div>
+            <div class="absolute top-0 left-16 w-12 h-7 bg-emerald-400 rounded-br-2xl opacity-85 pointer-events-none"></div>
+
+            <!-- 상단 터치 로고 & 마이크 LED -->
+            <div class="relative z-10 flex items-center justify-center pt-1">
+              <!-- 터치 로고 -->
+              <button onclick="triggerLogoTouch()" title="금색 로고 터치 센서"
+                class="w-16 h-9 rounded-full border-4 border-amber-400 bg-zinc-900 flex items-center justify-center gap-2 hover:scale-105 active:scale-95 transition shadow">
+                <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+              </button>
+              <!-- 마이크 LED 표시등 -->
+              <div class="absolute right-4 flex items-center gap-1">
+                <span id="front-mic-led" class="w-2.5 h-2.5 rounded-full bg-zinc-700 transition"></span>
+                <span class="text-[11px] text-amber-400 font-bold">🎤</span>
+              </div>
+            </div>
+
+            <!-- 중앙: 버튼 A + 5x5 LED 매트릭스 + 버튼 B -->
+            <div class="relative z-10 flex items-center justify-between px-1 my-1">
+              <!-- 버튼 A -->
+              <div class="flex flex-col items-center">
+                <button id="board-btn-a" onmousedown="pressButton('A', true)" onmouseup="pressButton('A', false)" onmouseleave="pressButton('A', false)" ontouchstart="pressButton('A', true)" ontouchend="pressButton('A', false)"
+                  class="w-11 h-11 rounded-lg bg-zinc-700 border-2 border-zinc-500 flex items-center justify-center shadow-md active:scale-90 transition">
+                  <span class="w-5 h-5 rounded-full bg-zinc-950 block"></span>
+                </button>
+                <span class="text-xs font-black text-sky-400 mt-1">A</span>
+              </div>
+
+              <!-- 5x5 LED 디스플레이 (빛 센서 겸용) -->
+              <div id="led-matrix-container" class="p-2 rounded-xl bg-zinc-900/90 border border-zinc-700/70 grid grid-cols-5 gap-2">
+                <!-- JS로 25개 LED 동적 생성 -->
+              </div>
+
+              <!-- 버튼 B -->
+              <div class="flex flex-col items-center">
+                <button id="board-btn-b" onmousedown="pressButton('B', true)" onmouseup="pressButton('B', false)" onmouseleave="pressButton('B', false)" ontouchstart="pressButton('B', true)" ontouchend="pressButton('B', false)"
+                  class="w-11 h-11 rounded-lg bg-zinc-700 border-2 border-zinc-500 flex items-center justify-center shadow-md active:scale-90 transition">
+                  <span class="w-5 h-5 rounded-full bg-zinc-950 block"></span>
+                </button>
+                <span class="text-xs font-black text-sky-400 mt-1">B</span>
+              </div>
+            </div>
+
+            <!-- 하단 골드 엣지 커넥터 (0, 1, 2, 3V, GND) -->
+            <div class="relative z-10 -mx-4 -mb-4 pt-2 pb-1.5 px-3 bg-gradient-to-t from-amber-500 to-amber-400 flex items-center justify-between text-zinc-900 font-black text-xs border-t-2 border-amber-300">
+              <div class="w-8 h-8 rounded-full bg-[#f1f5f9] border-2 border-amber-600 flex items-center justify-center shadow-inner">0</div>
+              <div class="w-8 h-8 rounded-full bg-[#f1f5f9] border-2 border-amber-600 flex items-center justify-center shadow-inner">1</div>
+              <div class="w-8 h-8 rounded-full bg-[#f1f5f9] border-2 border-amber-600 flex items-center justify-center shadow-inner">2</div>
+              <div class="w-8 h-8 rounded-full bg-[#f1f5f9] border-2 border-amber-600 flex items-center justify-center shadow-inner text-[10px]">3V</div>
+              <div class="w-8 h-8 rounded-full bg-[#f1f5f9] border-2 border-amber-600 flex items-center justify-center shadow-inner text-[9px]">GND</div>
+            </div>
+          </div>
+
+          <!-- ================= 뒷면 (BACK VIEW) ================= -->
+          <div id="board-back" class="hidden w-full aspect-[1.22/1] bg-[#18181b] rounded-[24px] p-4 shadow-xl border-4 border-slate-800 relative flex flex-col justify-between text-white overflow-hidden">
+            <!-- 상단 포트 및 라벨 -->
+            <div class="flex items-start justify-between text-[10px] font-mono-code text-slate-300">
+              <div class="space-y-1">
+                <div class="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40">BLE 안테나</div>
+                <div id="back-mic-chip" class="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-600 transition">🎤 마이크 센서</div>
+              </div>
+              <div class="px-2 py-1 rounded bg-zinc-700 border border-zinc-500 text-center font-bold">USB 전원</div>
+              <div class="px-2 py-1 rounded bg-zinc-200 text-zinc-900 font-bold">3V 배터리</div>
+            </div>
+
+            <!-- 중앙 핵심 부품 칩셋 (마이크로컨트롤러, 스피커, 가속도/자기 센서) -->
+            <div class="grid grid-cols-3 gap-2 items-center my-1">
+              <!-- 마이크로컨트롤러 (CPU + RAM + 온도센서 내장) -->
+              <div id="back-mcu-chip" class="p-2 rounded-xl bg-zinc-800 border-2 border-sky-500/60 flex flex-col items-center text-center transition">
+                <div class="w-9 h-9 bg-zinc-950 border border-slate-500 rotate-45 flex items-center justify-center my-1">
+                  <span class="-rotate-45 text-[9px] font-black text-sky-400">CPU</span>
+                </div>
+                <span class="text-[11px] font-black text-sky-300 mt-1">마이크로컨트롤러</span>
+                <span class="text-[9px] text-slate-400">(처리 + 온도센서)</span>
+              </div>
+
+              <!-- 내장 스피커 (출력 장치) -->
+              <div id="back-speaker-chip" class="p-2 rounded-xl bg-zinc-800 border-2 border-emerald-500/60 flex flex-col items-center text-center transition">
+                <div class="w-10 h-10 rounded-lg bg-zinc-900 border border-slate-500 flex items-center justify-center my-0.5">
+                  <span class="text-lg">🔊</span>
+                </div>
+                <span class="text-[11px] font-black text-emerald-300 mt-1">내장 스피커</span>
+                <span class="text-[9px] text-slate-400">(소리 출력 장치)</span>
+              </div>
+
+              <!-- 가속도 & 나침반 센서 -->
+              <div id="back-accel-chip" class="p-2 rounded-xl bg-zinc-800 border-2 border-amber-500/60 flex flex-col items-center text-center transition">
+                <div class="w-9 h-9 rounded-md bg-zinc-950 border border-slate-500 flex items-center justify-center my-1">
+                  <span class="text-sm">🧭</span>
+                </div>
+                <span class="text-[11px] font-black text-amber-300 mt-1">가속도·자기 센서</span>
+                <span class="text-[9px] text-slate-400">(움직임·방향 감지)</span>
+              </div>
+            </div>
+
+            <!-- 하단 핀 라벨 -->
+            <div class="-mx-4 -mb-4 py-2 px-4 bg-amber-400 text-zinc-900 font-black text-xs flex justify-between items-center">
+              <span>PINS (0, 1, 2, 3V, GND)</span>
+              <span class="px-2 py-0.5 rounded bg-zinc-900 text-white text-[10px]">BBC micro:bit V2</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 현재 출력 상태 요약 배지 -->
+        <div class="mt-3 w-full max-w-[340px] p-2.5 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-between text-xs">
+          <span class="font-bold text-slate-600">현재 LED 밝기 단계:</span>
+          <span id="led-brightness-text" class="font-mono-code font-black text-rose-600 text-sm">0 / 9 (꺼짐)</span>
+        </div>
+      </div>
+
+      <!-- 부품 위치 안내 팁 -->
+      <div class="w-full p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 leading-relaxed">
+        💡 <strong>교과서 포인트:</strong> 앞면의 <strong>25개 LED 매트릭스</strong>는 빛을 내는 출력 장치이면서 동시에 주변 밝기를 재는 <strong>빛 센서</strong> 역할도 합니다! 뒷면에는 두뇌 역할을 하는 <strong>마이크로컨트롤러</strong>와 온도·가속도 센서가 숨어 있어요.
+      </div>
+    </section>
+
+    <!-- [우측 패널: 4컬럼] 원리 영역 (입력-처리-출력 흐름 & 탐구 과제) -->
+    <section class="lg:col-span-4 bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-col justify-between gap-4">
+      <!-- 실시간 피지컬 컴퓨팅 동작 원리 다이어그램 -->
+      <div>
+        <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
+          <h2 class="text-lg font-black text-slate-800 flex items-center gap-2">
+            <span class="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center text-sm font-black">3</span>
+            동작 원리 (입력 → 처리 → 출력)
+          </h2>
+        </div>
+
+        <!-- 3단계 파이프라인 카드 -->
+        <div class="space-y-2.5">
+          <!-- 단계 1: 입력 -->
+          <div id="flow-card-input" class="p-3 rounded-xl border-2 border-sky-400 bg-sky-50/70 transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-black px-2 py-0.5 rounded bg-sky-600 text-white">STEP 1. 입력 (Input)</span>
+              <span id="flow-input-device" class="text-xs font-bold text-sky-900">마이크 소리 센서</span>
+            </div>
+            <p id="flow-input-desc" class="text-sm font-bold text-slate-800 mt-1.5">
+              감지된 값: <span class="font-mono-code text-sky-700">40</span> (전기 신호로 변환하여 전달)
+            </p>
+          </div>
+
+          <!-- 화살표 -->
+          <div class="flex justify-center -my-1">
+            <span class="text-slate-400 font-black text-sm">⬇ 데이터 전달</span>
+          </div>
+
+          <!-- 단계 2: 처리 -->
+          <div id="flow-card-process" class="p-3 rounded-xl border-2 border-indigo-300 bg-indigo-50/60 transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-black px-2 py-0.5 rounded bg-indigo-600 text-white">STEP 2. 처리 (Process)</span>
+              <span class="text-xs font-bold text-indigo-900">마이크로컨트롤러 (CPU/RAM)</span>
+            </div>
+            <p id="flow-process-desc" class="text-sm font-bold text-slate-800 mt-1.5">
+              판단: <span class="font-mono-code text-indigo-700">40 &gt; 150</span> → <span class="text-rose-600">거짓(False)</span>
+            </p>
+          </div>
+
+          <!-- 화살표 -->
+          <div class="flex justify-center -my-1">
+            <span class="text-slate-400 font-black text-sm">⬇ 제어 명령 전달</span>
+          </div>
+
+          <!-- 단계 3: 출력 -->
+          <div id="flow-card-output" class="p-3 rounded-xl border-2 border-slate-200 bg-slate-50 transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-black px-2 py-0.5 rounded bg-slate-600 text-white" id="flow-output-badge">STEP 3. 출력 (Output)</span>
+              <span id="flow-output-device" class="text-xs font-bold text-slate-700">LED 매트릭스 · 스피커</span>
+            </div>
+            <p id="flow-output-desc" class="text-sm font-bold text-slate-700 mt-1.5">
+              결과: 조건을 만족하지 않아 대기 상태 유지
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 학생용 탐구 과제 체크리스트 -->
+      <div class="p-3.5 rounded-xl bg-emerald-50/90 border border-emerald-200 flex-1 flex flex-col justify-between">
+        <div>
+          <h3 class="text-sm font-black text-emerald-950 mb-2 flex items-center gap-1.5">
+            📝 개념 탐구 과제 (미션을 클릭해 실험해 보세요!)
+          </h3>
+          <div class="space-y-2 text-xs leading-relaxed text-slate-800">
+            <label class="flex items-start gap-2 p-2 rounded-lg bg-white border border-emerald-200/80 cursor-pointer hover:bg-emerald-100/40">
+              <input type="checkbox" class="mt-0.5 w-4 h-4 accent-emerald-600 rounded" />
+              <span>
+                <strong class="text-emerald-900">[과제 1] 도서관 소음 경보기:</strong> 마이크 소리 크기가 <code class="bg-slate-100 px-1 rounded font-bold">150</code>을 넘을 때만 경고(X)와 소리가 나도록 슬라이더를 조절해 보세요.
+              </span>
+            </label>
+            <label class="flex items-start gap-2 p-2 rounded-lg bg-white border border-emerald-200/80 cursor-pointer hover:bg-emerald-100/40">
+              <input type="checkbox" class="mt-0.5 w-4 h-4 accent-emerald-600 rounded" />
+              <span>
+                <strong class="text-emerald-900">[과제 2] 스마트 가로등:</strong> 빛 밝기가 <code class="bg-slate-100 px-1 rounded font-bold">80</code>보다 작아질(어두워질) 때 LED 밝기가 9로 켜지는 원리를 확인하세요.
+              </span>
+            </label>
+            <label class="flex items-start gap-2 p-2 rounded-lg bg-white border border-emerald-200/80 cursor-pointer hover:bg-emerald-100/40">
+              <input type="checkbox" class="mt-0.5 w-4 h-4 accent-emerald-600 rounded" />
+              <span>
+                <strong class="text-emerald-900">[과제 3] 전자 주사위:</strong> 보드 뒷면 보기로 <strong>가속도 센서</strong> 위치를 찾고, '흔들기' 버튼을 눌러 1~6 숫자가 출력되는 과정을 관찰하세요.
+              </span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    // ==========================================
+    // 1. 시뮬레이터 상태 정의
+    // ==========================================
+    const state = {
+      sound: 40,
+      light: 180,
+      temp: 22,
+      btnA: false,
+      btnB: false,
+      shakeActive: false,
+      diceNumber: 1,
+      boardSide: 'front', // 'front' | 'back'
+      soundEnabled: true,
+      rule: {
+        sensor: 'sound',     // 'sound' | 'light' | 'temp' | 'btnA' | 'btnB' | 'shake'
+        operator: 'gt',      // 'gt' | 'lt'
+        threshold: 150,
+        action: 'warn_x'     // 'warn_x' | 'lamp_max' | 'heart' | 'arrow' | 'dice'
+      },
+      lastAlertTime: 0
+    };
+
+    // 5x5 LED 패턴 정의 (0: 꺼짐, 1~9: 밝기)
+    const PATTERNS = {
+      empty: Array(25).fill(0),
+      warn_x: [
+        9, 0, 0, 0, 9,
+        0, 9, 0, 9, 0,
+        0, 0, 9, 0, 0,
+        0, 9, 0, 9, 0,
+        9, 0, 0, 0, 9
+      ],
+      lamp_max: Array(25).fill(9),
+      heart: [
+        0, 9, 0, 9, 0,
+        9, 9, 9, 9, 9,
+        9, 9, 9, 9, 9,
+        0, 9, 9, 9, 0,
+        0, 0, 9, 0, 0
+      ],
+      arrow: [
+        0, 0, 9, 0, 0,
+        0, 9, 9, 9, 0,
+        9, 0, 9, 0, 9,
+        0, 0, 9, 0, 0,
+        0, 0, 9, 0, 0
+      ],
+      dice_1: [
+        0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0,
+        0, 0, 9, 0, 0,
+        0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0
+      ],
+      dice_2: [
+        0, 0, 0, 0, 0,
+        0, 9, 0, 0, 0,
+        0, 0, 0, 0, 0,
+        0, 0, 0, 9, 0,
+        0, 0, 0, 0, 0
+      ],
+      dice_3: [
+        0, 0, 0, 0, 0,
+        0, 9, 0, 0, 0,
+        0, 0, 9, 0, 0,
+        0, 0, 0, 9, 0,
+        0, 0, 0, 0, 0
+      ],
+      dice_4: [
+        0, 0, 0, 0, 0,
+        0, 9, 0, 9, 0,
+        0, 0, 0, 0, 0,
+        0, 9, 0, 9, 0,
+        0, 0, 0, 0, 0
+      ],
+      dice_5: [
+        0, 0, 0, 0, 0,
+        0, 9, 0, 9, 0,
+        0, 0, 9, 0, 0,
+        0, 9, 0, 9, 0,
+        0, 0, 0, 0, 0
+      ],
+      dice_6: [
+        0, 0, 0, 0, 0,
+        0, 9, 0, 9, 0,
+        0, 9, 0, 9, 0,
+        0, 9, 0, 9, 0,
+        0, 0, 0, 0, 0
+      ]
+    };
+
+    // ==========================================
+    // 2. Web Audio API 효과음 생성 (외부 파일 불필요)
+    // ==========================================
+    let audioCtx = null;
+
+    function playTone(type) {
+      if (!state.soundEnabled) return;
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (type === 'warn') {
+          // 경고음 (삐-삐-)
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(880, now);
+          osc.frequency.setValueAtTime(660, now + 0.12);
+          gain.gain.setValueAtTime(0.12, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+          osc.start(now);
+          osc.stop(now + 0.25);
+        } else if (type === 'melody') {
+          // 밝은 알림음 (도-미-솔)
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(523.25, now);
+          osc.frequency.setValueAtTime(659.25, now + 0.08);
+          osc.frequency.setValueAtTime(783.99, now + 0.16);
+          gain.gain.setValueAtTime(0.15, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+          osc.start(now);
+          osc.stop(now + 0.3);
+        } else if (type === 'dice') {
+          // 주사위 굴리는 효과음
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(320, now);
+          osc.frequency.exponentialRampToValueAtTime(640, now + 0.15);
+          gain.gain.setValueAtTime(0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+          osc.start(now);
+          osc.stop(now + 0.18);
+        }
+      } catch (e) {
+        // 오디오 컨텍스트 제한 시 무시
+      }
+    }
+
+    function toggleSound() {
+      state.soundEnabled = !state.soundEnabled;
+      const btn = document.getElementById('sound-toggle-btn');
+      const icon = document.getElementById('sound-icon');
+      const label = document.getElementById('sound-label');
+      if (state.soundEnabled) {
+        btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition shadow';
+        icon.textContent = '🔊';
+        label.textContent = '스피커 소리 켜짐';
+      } else {
+        btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-300 text-sm font-bold transition shadow';
+        icon.textContent = '🔇';
+        label.textContent = '스피커 음소거';
+      }
+    }
+
+    // ==========================================
+    // 3. 초기화 및 LED 매트릭스 DOM 생성
+    // ==========================================
+    function initLedMatrix() {
+      const container = document.getElementById('led-matrix-container');
+      container.innerHTML = '';
+      for (let i = 0; i < 25; i++) {
+        const led = document.createElement('div');
+        led.id = `led-${i}`;
+        led.className = 'led-active w-3.5 h-6 rounded-sm bg-zinc-800 border border-zinc-700';
+        container.appendChild(led);
+      }
+    }
+
+    function renderLeds(pattern) {
+      let maxBrightness = 0;
+      for (let i = 0; i < 25; i++) {
+        const val = pattern[i] || 0;
+        if (val > maxBrightness) maxBrightness = val;
+        const led = document.getElementById(`led-${i}`);
+        if (val > 0) {
+          const opacity = 0.25 + (val / 9) * 0.75;
+          led.style.backgroundColor = `rgba(239, 68, 68, ${opacity})`;
+          led.style.boxShadow = `0 0 ${val * 1.4}px rgba(248, 113, 113, ${opacity})`;
+          led.style.borderColor = '#fca5a5';
+        } else {
+          led.style.backgroundColor = '#27272a';
+          led.style.boxShadow = 'none';
+          led.style.borderColor = '#3f3f46';
+        }
+      }
+      document.getElementById('led-brightness-text').textContent =
+        maxBrightness > 0 ? `${maxBrightness} / 9 (켜짐)` : '0 / 9 (꺼짐)';
+    }
+
+    // ==========================================
+    // 4. 입력 이벤트 & 프리셋 제어
+    // ==========================================
+    function updateSensor(type, val) {
+      state[type] = Number(val);
+      if (type === 'sound') {
+        document.getElementById('val-sound').textContent = state.sound;
+        const micLed = document.getElementById('front-mic-led');
+        if (state.sound > 120) {
+          micLed.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_#f43f5e] transition';
+        } else {
+          micLed.className = 'w-2.5 h-2.5 rounded-full bg-zinc-700 transition';
+        }
+      } else if (type === 'light') {
+        document.getElementById('val-light').textContent = state.light;
+      } else if (type === 'temp') {
+        document.getElementById('val-temp').textContent = `${state.temp}℃`;
+      }
+      evaluateSimulation(false);
+    }
+
+    function pressButton(btn, isPressed) {
+      if (btn === 'A') {
+        state.btnA = isPressed;
+        document.getElementById('board-btn-a').classList.toggle('ring-4', isPressed);
+        document.getElementById('board-btn-a').classList.toggle('ring-sky-400', isPressed);
+      } else if (btn === 'B') {
+        state.btnB = isPressed;
+        document.getElementById('board-btn-b').classList.toggle('ring-4', isPressed);
+        document.getElementById('board-btn-b').classList.toggle('ring-sky-400', isPressed);
+      }
+      evaluateSimulation(isPressed);
+    }
+
+    function triggerLogoTouch() {
+      // 터치 로고 클릭 시 하트 펄스 피드백
+      playTone('melody');
+      renderLeds(PATTERNS.heart);
+      setTimeout(() => evaluateSimulation(false), 600);
+    }
+
+    function triggerShake() {
+      state.shakeActive = true;
+      state.diceNumber = Math.floor(Math.random() * 6) + 1;
+      const wrapper = document.getElementById('microbit-board-wrapper');
+      wrapper.classList.remove('animate-shake');
+      void wrapper.offsetWidth; // reflow
+      wrapper.classList.add('animate-shake');
+
+      playTone('dice');
+      evaluateSimulation(true);
+
+      setTimeout(() => {
+        state.shakeActive = false;
+        evaluateSimulation(false);
+      }, 1500);
+    }
+
+    function onRuleChange() {
+      state.rule.sensor = document.getElementById('rule-sensor').value;
+      state.rule.operator = document.getElementById('rule-operator').value;
+      state.rule.threshold = Number(document.getElementById('rule-threshold').value);
+      state.rule.action = document.getElementById('rule-action').value;
+
+      const isEventSensor = ['btnA', 'btnB', 'shake'].includes(state.rule.sensor);
+      document.getElementById('numeric-condition-row').style.display = isEventSensor ? 'none' : 'flex';
+
+      evaluateSimulation(true);
+    }
+
+    function setBoardSide(side) {
+      state.boardSide = side;
+      const frontEl = document.getElementById('board-front');
+      const backEl = document.getElementById('board-back');
+      const btnFront = document.getElementById('btn-view-front');
+      const btnBack = document.getElementById('btn-view-back');
+
+      if (side === 'front') {
+        frontEl.classList.remove('hidden');
+        backEl.classList.add('hidden');
+        btnFront.className = 'px-3 py-1 rounded-lg text-xs font-black bg-slate-900 text-white shadow transition';
+        btnBack.className = 'px-3 py-1 rounded-lg text-xs font-black text-slate-600 hover:text-slate-900 transition';
+      } else {
+        frontEl.classList.add('hidden');
+        backEl.classList.remove('hidden');
+        btnBack.className = 'px-3 py-1 rounded-lg text-xs font-black bg-slate-900 text-white shadow transition';
+        btnFront.className = 'px-3 py-1 rounded-lg text-xs font-black text-slate-600 hover:text-slate-900 transition';
+      }
+    }
+
+    function resetInputs() {
+      document.getElementById('slider-sound').value = 40;
+      document.getElementById('slider-light').value = 180;
+      document.getElementById('slider-temp').value = 22;
+      updateSensor('sound', 40);
+      updateSensor('light', 180);
+      updateSensor('temp', 22);
+    }
+
+    // 프리셋(탐구 미션) 원클릭 설정
+    function selectPreset(preset) {
+      document.querySelectorAll('.preset-tab').forEach(btn => {
+        btn.className = 'preset-tab px-3 py-1.5 rounded-lg text-sm font-bold transition text-slate-300 hover:bg-slate-700';
+      });
+      document.getElementById(`tab-${preset}`).className =
+        'preset-tab px-3 py-1.5 rounded-lg text-sm font-bold transition bg-sky-500 text-white shadow';
+
+      if (preset === 'free' || preset === 'noise') {
+        document.getElementById('rule-sensor').value = 'sound';
+        document.getElementById('rule-threshold').value = 150;
+        document.getElementById('rule-operator').value = 'gt';
+        document.getElementById('rule-action').value = 'warn_x';
+        resetInputs();
+      } else if (preset === 'light') {
+        document.getElementById('rule-sensor').value = 'light';
+        document.getElementById('rule-threshold').value = 80;
+        document.getElementById('rule-operator').value = 'lt';
+        document.getElementById('rule-action').value = 'lamp_max';
+        resetInputs();
+      } else if (preset === 'dice') {
+        document.getElementById('rule-sensor').value = 'shake';
+        document.getElementById('rule-action').value = 'dice';
+        resetInputs();
+      }
+      onRuleChange();
+    }
+
+    // ==========================================
+    // 5. 핵심 평가 로직 (입력 -> 처리 -> 출력 파이프라인)
+    // ==========================================
+    function evaluateSimulation(triggerAudio) {
+      const { sensor, operator, threshold, action } = state.rule;
+      let conditionMet = false;
+      let sensorName = '';
+      let currentValText = '';
+      let conditionExpr = '';
+
+      // 1) 입력 센서 상태 확인
+      if (sensor === 'sound') {
+        sensorName = '마이크 소리 센서';
+        currentValText = `${state.sound}`;
+        conditionMet = operator === 'gt' ? state.sound > threshold : state.sound < threshold;
+        conditionExpr = `${state.sound} ${operator === 'gt' ? '>' : '<'} ${threshold}`;
+      } else if (sensor === 'light') {
+        sensorName = '빛 밝기 센서 (LED 매트릭스)';
+        currentValText = `${state.light}`;
+        conditionMet = operator === 'gt' ? state.light > threshold : state.light < threshold;
+        conditionExpr = `${state.light} ${operator === 'gt' ? '>' : '<'} ${threshold}`;
+      } else if (sensor === 'temp') {
+        sensorName = '온도 센서 (마이크로컨트롤러 내장)';
+        currentValText = `${state.temp}℃`;
+        conditionMet = operator === 'gt' ? state.temp > threshold : state.temp < threshold;
+        conditionExpr = `${state.temp}℃ ${operator === 'gt' ? '>' : '<'} ${threshold}℃`;
+      } else if (sensor === 'btnA') {
+        sensorName = '버튼 A 입력 장치';
+        currentValText = state.btnA ? '눌림(1)' : '안 눌림(0)';
+        conditionMet = state.btnA;
+        conditionExpr = `버튼 A == 눌림`;
+      } else if (sensor === 'btnB') {
+        sensorName = '버튼 B 입력 장치';
+        currentValText = state.btnB ? '눌림(1)' : '안 눌림(0)';
+        conditionMet = state.btnB;
+        conditionExpr = `버튼 B == 눌림`;
+      } else if (sensor === 'shake') {
+        sensorName = '가속도 센서 (움직임 감지)';
+        currentValText = state.shakeActive ? '흔들림 감지!' : '정지 상태';
+        conditionMet = state.shakeActive;
+        conditionExpr = `움직임 == 흔들림`;
+      }
+
+      // 뒷면 칩셋 하이라이트 업데이트
+      document.getElementById('back-mic-chip').classList.toggle('chip-highlight', sensor === 'sound' && conditionMet);
+      document.getElementById('back-mcu-chip').classList.toggle('chip-highlight', conditionMet);
+      document.getElementById('back-accel-chip').classList.toggle('chip-highlight', sensor === 'shake' && conditionMet);
+      document.getElementById('back-speaker-chip').classList.toggle('chip-highlight', conditionMet && (action === 'warn_x' || action === 'heart'));
+
+      // 2) 처리 단계 UI 업데이트
+      const badge = document.getElementById('rule-status-badge');
+      badge.textContent = conditionMet ? '조건 참(True)' : '조건 거짓(False)';
+      badge.className = conditionMet
+        ? 'text-xs font-black px-2 py-0.5 rounded-full bg-emerald-500 text-white'
+        : 'text-xs font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700';
+
+      document.getElementById('flow-input-device').textContent = sensorName;
+      document.getElementById('flow-input-desc').innerHTML =
+        `감지된 값: <span class="font-mono-code text-sky-700">${currentValText}</span> (전기 신호로 전달)`;
+
+      document.getElementById('flow-process-desc').innerHTML =
+        `판단: <span class="font-mono-code text-indigo-700">${conditionExpr}</span> → ` +
+        (conditionMet
+          ? `<span class="text-emerald-600 font-black">참(True) · 실행 명령</span>`
+          : `<span class="text-rose-600">거짓(False) · 대기</span>`);
+
+      // 3) 출력 단계 실행
+      const outCard = document.getElementById('flow-card-output');
+      const outBadge = document.getElementById('flow-output-badge');
+      const outDesc = document.getElementById('flow-output-desc');
+
+      if (conditionMet) {
+        outCard.className = 'p-3 rounded-xl border-2 border-emerald-500 bg-emerald-50/80 transition';
+        outBadge.className = 'text-xs font-black px-2 py-0.5 rounded bg-emerald-600 text-white';
+
+        const now = Date.now();
+        const canBeep = triggerAudio || (now - state.lastAlertTime > 900);
+
+        if (action === 'warn_x') {
+          renderLeds(PATTERNS.warn_x);
+          outDesc.textContent = '결과: LED 매트릭스에 경고(X) 표시 및 스피커 경고음 출력';
+          if (canBeep) {
+            playTone('warn');
+            state.lastAlertTime = now;
+          }
+        } else if (action === 'lamp_max') {
+          renderLeds(PATTERNS.lamp_max);
+          outDesc.textContent = '결과: 어두움을 감지하여 LED 25개를 최대 밝기(9)로 점등';
+        } else if (action === 'heart') {
+          renderLeds(PATTERNS.heart);
+          outDesc.textContent = '결과: LED 매트릭스에 하트(♥) 아이콘 표시 및 멜로디 연주';
+          if (canBeep) {
+            playTone('melody');
+            state.lastAlertTime = now;
+          }
+        } else if (action === 'arrow') {
+          renderLeds(PATTERNS.arrow);
+          outDesc.textContent = '결과: LED 매트릭스에 위쪽 화살표(↑) 출력';
+        } else if (action === 'dice') {
+          renderLeds(PATTERNS[`dice_${state.diceNumber}`]);
+          outDesc.textContent = `결과: 무작위 수 생성 → 주사위 눈 [ ${state.diceNumber} ] 출력`;
+        }
+      } else {
+        outCard.className = 'p-3 rounded-xl border-2 border-slate-200 bg-slate-50 transition';
+        outBadge.className = 'text-xs font-black px-2 py-0.5 rounded bg-slate-600 text-white';
+        outDesc.textContent = '결과: 조건을 만족하지 않아 LED 꺼짐 (대기 상태)';
+        renderLeds(PATTERNS.empty);
+      }
+    }
+
+    // 앱 초기 구동
+    window.addEventListener('DOMContentLoaded', () => {
+      initLedMatrix();
+      selectPreset('noise');
+    });
+  </script>
+</body>
+</html>
